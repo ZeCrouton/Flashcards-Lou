@@ -479,6 +479,8 @@
             loadDeckFromLocalStorage();
             requestPersistentStorage();
             renderDeckGrid();
+            recoverDeckIfNeeded();
+            setTimeout(remindExportIfNeeded, 4000);
             // Reprise automatique de la partie en cours (comme Yen4Ever)
             if (!resumeSavedSession()) refreshResumeBanner();
 
@@ -500,14 +502,56 @@
         const STORAGE_KEY = 'flashcards_lou_deck';
         const BACKUP_KEY = 'flashcards_lou_deck_backup';
 
+        const SNAPSHOT_KEY = 'flashcards_lou_deck_lastfull';   // dernier paquet non vide
+        const DECLINED_KEY = 'flashcards_lou_restore_declined'; // horodatage du snapshot refusé
+        const EXPORT_KEY = 'flashcards_lou_last_export';
+
+        // --- Double stockage : localStorage + IndexedDB (deux emplacements indépendants) ---
+        let idbPromise = null;
+        function idb() {
+            if (!idbPromise) {
+                idbPromise = new Promise((resolve, reject) => {
+                    try {
+                        const req = indexedDB.open('flashcards_lou', 1);
+                        req.onupgradeneeded = () => req.result.createObjectStore('kv');
+                        req.onsuccess = () => resolve(req.result);
+                        req.onerror = () => reject(req.error);
+                    } catch (e) { reject(e); }
+                });
+            }
+            return idbPromise;
+        }
+        function idbSet(key, value) {
+            return idb().then(db => new Promise((res, rej) => {
+                const tx = db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').put(value, key);
+                tx.oncomplete = () => res();
+                tx.onerror = () => rej(tx.error);
+            })).catch(() => {});
+        }
+        function idbGet(key) {
+            return idb().then(db => new Promise((res, rej) => {
+                const r = db.transaction('kv', 'readonly').objectStore('kv').get(key);
+                r.onsuccess = () => res(r.result);
+                r.onerror = () => rej(r.error);
+            })).catch(() => undefined);
+        }
+
         function saveDeckToLocalStorage() {
+            const json = JSON.stringify(deck);
+            let lsOk = true;
             try {
-                const json = JSON.stringify(deck);
-                // Copie de secours de la version précédente avant d'écraser
+                // Copie de secours de la version précédente (jamais un paquet vide)
                 const previous = localStorage.getItem(STORAGE_KEY);
-                if (previous && previous !== json) localStorage.setItem(BACKUP_KEY, previous);
+                if (previous && previous !== json && previous !== '[]') localStorage.setItem(BACKUP_KEY, previous);
                 localStorage.setItem(STORAGE_KEY, json);
-            } catch (e) {
+                if (deck.length > 0) localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ t: Date.now(), deck: deck }));
+            } catch (e) { lsOk = false; }
+            // Miroir IndexedDB
+            const snap = { t: Date.now(), deck: deck };
+            idbSet('deck', json);
+            if (deck.length > 0) idbSet('lastfull', snap);
+            if (!lsOk) {
                 showToast("Sauvegarde impossible : pensez à exporter votre paquet.", 'error');
             }
             updateBadges();
@@ -520,12 +564,77 @@
                     const stored = localStorage.getItem(key);
                     if (stored) {
                         const parsed = JSON.parse(stored);
-                        if (Array.isArray(parsed)) { loaded = parsed; break; }
+                        if (Array.isArray(parsed) && (parsed.length > 0 || key === STORAGE_KEY)) { loaded = parsed; break; }
                     }
                 } catch (e) { /* on essaie la copie de secours */ }
             }
             deck = (loaded || []).filter(c => c && c.id && c.front && c.back);
             updateBadges();
+        }
+
+        function cleanDeck(arr) {
+            return Array.isArray(arr) ? arr.filter(c => c && c.id && c.front && c.back) : [];
+        }
+
+        // Si le paquet est vide : cherche une sauvegarde dans IndexedDB / dernier paquet connu
+        async function recoverDeckIfNeeded() {
+            if (deck.length > 0) {
+                // Le localStorage est bon : on s'assure que le miroir IndexedDB existe aussi
+                idbSet('deck', JSON.stringify(deck));
+                idbSet('lastfull', { t: Date.now(), deck: deck });
+                return;
+            }
+            let candidate = null;
+            // 1) Dernier paquet non vide (localStorage puis IndexedDB)
+            try {
+                const ls = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || 'null');
+                if (ls && cleanDeck(ls.deck).length) candidate = { t: ls.t, deck: cleanDeck(ls.deck) };
+            } catch (e) {}
+            const fromIdb = await idbGet('lastfull');
+            if (fromIdb && cleanDeck(fromIdb.deck).length && (!candidate || fromIdb.t > candidate.t)) {
+                candidate = { t: fromIdb.t, deck: cleanDeck(fromIdb.deck) };
+            }
+            if (!candidate) {
+                // 2) Paquet courant d'IndexedDB
+                try {
+                    const cur = cleanDeck(JSON.parse((await idbGet('deck')) || '[]'));
+                    if (cur.length) candidate = { t: 0, deck: cur };
+                } catch (e) {}
+            }
+            if (!candidate) return;
+
+            let declined = null;
+            try { declined = localStorage.getItem(DECLINED_KEY); } catch (e) {}
+            const hadLocalStorageData = (() => { try { return localStorage.getItem(STORAGE_KEY) !== null; } catch (e) { return false; } })();
+
+            // localStorage totalement vidé (purge navigateur) : restauration automatique
+            // Paquet vidé volontairement : on demande confirmation (une seule fois)
+            if (!hadLocalStorageData) {
+                deck = candidate.deck;
+                saveDeckToLocalStorage();
+                renderDeckGrid();
+                showToast(`${deck.length} cartes retrouvées et restaurées !`, 'success');
+            } else if (String(candidate.t) !== declined) {
+                if (confirm(`Le paquet est vide, mais une sauvegarde de ${candidate.deck.length} cartes a été retrouvée. La restaurer ?`)) {
+                    deck = candidate.deck;
+                    saveDeckToLocalStorage();
+                    renderDeckGrid();
+                    showToast(`${deck.length} cartes restaurées !`, 'success');
+                } else {
+                    try { localStorage.setItem(DECLINED_KEY, String(candidate.t)); } catch (e) {}
+                }
+            }
+        }
+
+        // Rappel d'exporter le paquet en fichier (copie hors du navigateur)
+        function remindExportIfNeeded() {
+            if (deck.length === 0) return;
+            let last = 0;
+            try { last = parseInt(localStorage.getItem(EXPORT_KEY) || '0', 10) || 0; } catch (e) {}
+            if (Date.now() - last > 7 * 24 * 3600 * 1000) {
+                showToast("Pense à exporter ton paquet (copie de sécurité dans un fichier).", 'info');
+                try { localStorage.setItem(EXPORT_KEY, String(Date.now() - 6 * 24 * 3600 * 1000)); } catch (e) {}
+            }
         }
 
         // Demande au navigateur de ne pas purger les données automatiquement
@@ -682,6 +791,7 @@
             document.body.appendChild(downloadAnchor);
             downloadAnchor.click();
             downloadAnchor.remove();
+            try { localStorage.setItem(EXPORT_KEY, String(Date.now())); } catch (e) {}
             showToast('Paquet exporté en JSON !', 'success');
         }
 
