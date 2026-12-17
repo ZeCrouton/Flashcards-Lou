@@ -533,7 +533,7 @@
         const THEMES_KEY = 'flashcards_lou_themes';
         let themes = [];
         const THEME_EMOJIS = ['📘', '🌸', '🍀', '🔥', '🌊', '⭐', '🎯', '🦋'];
-        const NONE = '__none__'; // filtre « Sans paquet »
+        const NONE = '__none__'; // filtre « Non classées »
         let currentTheme = ''; // '' = toutes les cartes
         const realTheme = () => currentTheme === NONE ? '' : currentTheme; // paquet à attribuer aux nouvelles cartes
 
@@ -546,11 +546,12 @@
 
         function renderThemes() {
             const sel = document.getElementById('themeSelect');
-            sel.innerHTML = '<option value="">Toutes les cartes</option><option value="__none__">Sans paquet</option>' +
-                themes.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+            const n = f => deck.filter(f).length; // compteurs : on voit tout de suite la différence
+            sel.innerHTML = `<option value="">Toutes les cartes (${deck.length})</option><option value="__none__">Cartes non classées (${n(c => !c.theme)})</option>` +
+                themes.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)} (${n(c => c.theme === t)})</option>`).join('');
             sel.value = currentTheme;
             const zone = document.getElementById('dropZone');
-            zone.innerHTML = [''].concat(themes).map(t => `<div data-theme="${escapeHtml(t)}" class="px-3 py-1.5 rounded-xl border-2 border-dashed border-pink-300 text-xs font-bold text-rose-700 bg-white/80">Déposer dans : ${t ? escapeHtml(t) : 'Sans thème'}</div>`).join('');
+            zone.innerHTML = [''].concat(themes).map(t => `<div data-theme="${escapeHtml(t)}" class="px-3 py-1.5 rounded-xl border-2 border-dashed border-pink-300 text-xs font-bold text-rose-700 bg-white/80">Déposer dans : ${t ? escapeHtml(t) : 'Non classées'}</div>`).join('');
             zone.querySelectorAll('[data-theme]').forEach(el => {
                 el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('bg-pink-200'); });
                 el.addEventListener('dragleave', () => el.classList.remove('bg-pink-200'));
@@ -582,7 +583,7 @@
         const selected = new Set();
         let dragIds = [];
 
-        const themeOptions = () => '<option value="">Sans thème</option>' +
+        const themeOptions = () => '<option value="">Non classées</option>' +
             themes.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
 
         function toggleSelect(id) {
@@ -638,9 +639,9 @@
             renderDeckGrid();
         }
 
-        // Les cartes du paquet supprimé repassent dans "Toutes les cartes" (sans thème)
+        // Les cartes du paquet supprimé deviennent non classées
         function deleteTheme() {
-            if (!currentTheme || !confirm(`Supprimer le paquet « ${currentTheme} » ? Ses cartes seront conservées sans thème.`)) return;
+            if (!currentTheme || !confirm(`Supprimer le paquet « ${currentTheme} » ? Ses cartes seront conservées, non classées.`)) return;
             deck.forEach(c => { if (c.theme === currentTheme) delete c.theme; });
             themes = themes.filter(t => t !== currentTheme);
             currentTheme = '';
@@ -1004,7 +1005,7 @@
             document.getElementById('editFrontInput').value = card.front;
             document.getElementById('editBackInput').value = card.back;
             const sel = document.getElementById('editThemeSelect');
-            sel.innerHTML = '<option value="">Sans thème</option>' +
+            sel.innerHTML = '<option value="">Non classée</option>' +
                 themes.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
             sel.value = card.theme || '';
             document.getElementById('editModal').classList.remove('hidden');
