@@ -99,6 +99,10 @@
                     <span id="badgeCardCount">0</span> &nbsp;cartes
                 </span>
 
+                <button onclick="switchMode('progress')" class="bg-white/80 hover:bg-pink-100 text-rose-900 font-semibold text-sm px-3 py-2 rounded-xl border border-pink-200 transition flex items-center gap-2" title="Ma progression">
+                    <i class="fa-solid fa-chart-simple text-rose-500"></i> <span class="hidden sm:inline">Progression</span>
+                </button>
+
                 <button id="btnHeaderStart" onclick="startGame()" class="hidden bg-gradient-to-r from-rose-400 to-pink-500 hover:from-rose-500 hover:to-pink-600 text-white font-semibold text-sm px-4 py-2 rounded-xl transition duration-200 shadow-md shadow-pink-300/40 flex items-center gap-2">
                     <i class="fa-solid fa-play text-xs"></i> Lancer le jeu
                 </button>
@@ -364,6 +368,17 @@
         </section>
 
         <!-- ================= MODE 3: ÉCRAN DE FIN ================= -->
+        <!-- ================= MODE 4: PROGRESSION ================= -->
+        <section id="progressMode" class="hidden max-w-3xl mx-auto w-full space-y-5 animate-fade-in">
+            <div class="flex items-center justify-between">
+                <h2 class="text-xl font-bold text-rose-900 flex items-center gap-2"><i class="fa-solid fa-chart-simple text-rose-500"></i> Ma progression</h2>
+                <button onclick="switchMode('editor')" class="text-rose-800 hover:text-rose-950 text-xs font-bold flex items-center gap-2 bg-pink-200/60 px-3 py-2 rounded-xl border border-pink-300/60 transition">
+                    <i class="fa-solid fa-arrow-left"></i> Retour
+                </button>
+            </div>
+            <div id="progressContent" class="space-y-5"></div>
+        </section>
+
         <section id="resultsMode" class="hidden max-w-xl mx-auto w-full animate-fade-in">
             <div class="bg-pink-50/90 border border-pink-200 rounded-3xl p-8 backdrop-blur-xl shadow-2xl shadow-pink-200/60 text-center space-y-6">
                 
@@ -579,6 +594,86 @@
             saveDeckToLocalStorage();
             renderDeckGrid();
             showToast(`Paquet « ${label} » créé.`, 'success');
+        }
+
+        // --- STATISTIQUES DE PROGRESSION ---
+        const STATS_KEY = 'flashcards_lou_stats';
+        let stats = { cards: {}, sessions: [] }; // cards[id] = {ok, ko} ; sessions = parties terminées
+        try {
+            const st = JSON.parse(localStorage.getItem(STATS_KEY));
+            if (st && st.cards && Array.isArray(st.sessions)) stats = st;
+        } catch (e) { /* statistiques illisibles : on repart de zéro */ }
+
+        function saveStats() {
+            try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) { /* ignore */ }
+        }
+
+        function recordAnswer(id, known) {
+            const c = stats.cards[id] || (stats.cards[id] = { ok: 0, ko: 0 });
+            known ? c.ok++ : c.ko++;
+            saveStats();
+        }
+
+        const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+
+        function renderProgress() {
+            const root = document.getElementById('progressContent');
+            const S = stats.sessions;
+            if (S.length === 0 && Object.keys(stats.cards).length === 0) {
+                root.innerHTML = `<div class="bg-pink-50/60 border-2 border-dashed border-pink-300 rounded-3xl p-12 text-center space-y-1">
+                    <p class="text-rose-900 font-bold">Pas encore de progression</p>
+                    <p class="text-rose-700/80 text-sm">Termine une partie pour voir tes statistiques apparaître ici.</p></div>`;
+                return;
+            }
+            // Série : jours consécutifs avec au moins une partie (aujourd'hui ou hier compte)
+            const days = new Set(S.map(x => dayKey(x.t)));
+            let streak = 0;
+            const d = new Date();
+            if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+            while (days.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+
+            const acc = S.length ? Math.round(S.reduce((a, x) => a + x.firstTry / x.total, 0) / S.length * 100) : 0;
+            const mins = Math.round(S.reduce((a, x) => a + x.secs, 0) / 60);
+            const time = mins < 1 ? '< 1 min' : mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60}` : `${mins} min`;
+            const tile = (v, label) => `<div class="bg-pink-50/90 border border-pink-200 rounded-2xl p-4 text-center shadow-sm"><p class="text-2xl font-black text-rose-600">${v}</p><p class="text-[11px] font-bold uppercase tracking-wider text-rose-500 mt-1">${label}</p></div>`;
+
+            // 14 derniers jours : cartes révisées par jour
+            const bars = [];
+            for (let i = 13; i >= 0; i--) {
+                const day = new Date(); day.setDate(day.getDate() - i);
+                const k = dayKey(day);
+                bars.push({ day, n: S.filter(x => dayKey(x.t) === k).reduce((a, x) => a + x.total, 0) });
+            }
+            const max = Math.max(1, ...bars.map(b => b.n));
+
+            // Réussite par paquet (réponses « maîtrisé » / toutes les réponses)
+            const groups = {};
+            deck.forEach(c => {
+                const g = groups[c.theme || ''] || (groups[c.theme || ''] = { n: 0, ok: 0, ko: 0 });
+                g.n++;
+                const st = stats.cards[c.id];
+                if (st) { g.ok += st.ok; g.ko += st.ko; }
+            });
+            const rows = Object.keys(groups).sort((a, b) => (a ? themes.indexOf(a) : 999) - (b ? themes.indexOf(b) : 999)).map(k => {
+                const g = groups[k], tot = g.ok + g.ko, pct = tot ? Math.round(g.ok / tot * 100) : null;
+                return `<div><div class="flex justify-between text-sm"><span class="font-bold text-rose-900">${k ? escapeHtml(k) : 'Cartes non classées'} <span class="text-rose-500 font-medium">· ${g.n} carte(s)</span></span><span class="font-bold text-emerald-600">${pct === null ? '—' : pct + '%'}</span></div>
+                    <div class="h-2 bg-pink-200/70 rounded-full mt-1"><div class="h-2 bg-emerald-500 rounded-full" style="width:${pct || 0}%"></div></div></div>`;
+            }).join('');
+
+            // Cartes les plus difficiles
+            const hard = deck.filter(c => stats.cards[c.id] && stats.cards[c.id].ko > 0)
+                .sort((a, b) => stats.cards[b.id].ko - stats.cards[a.id].ko).slice(0, 5);
+            const hardHtml = hard.length ? hard.map(c => `<li class="flex justify-between gap-3 text-sm"><span class="text-rose-950 font-semibold break-words">${escapeHtml(c.front)}</span><span class="text-rose-600 font-bold whitespace-nowrap">${stats.cards[c.id].ko}× à revoir</span></li>`).join('')
+                : '<li class="text-sm text-rose-700/80">Aucune carte difficile pour l\'instant. Bravo !</li>';
+
+            const card = (title, inner) => `<div class="bg-pink-50/90 border border-pink-200 rounded-3xl p-5 shadow-sm space-y-3"><h3 class="text-sm font-bold text-rose-900">${title}</h3>${inner}</div>`;
+            root.innerHTML = `
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    ${tile(S.length, 'Parties')}${tile(streak + ' j', 'Série')}${tile(acc + '%', '1er essai')}${tile(time, 'Temps total')}
+                </div>
+                ${card('Cartes révisées, 14 derniers jours', `<div class="flex items-end gap-1 h-24">${bars.map(b => `<div class="flex-1 bg-rose-400/80 rounded-t" style="height:${Math.max(b.n ? 6 : 2, b.n / max * 100)}%; opacity:${b.n ? 1 : .25}" title="${b.day.toLocaleDateString('fr-FR')} : ${b.n} carte(s)"></div>`).join('')}</div>`)}
+                ${card('Réussite par paquet', `<div class="space-y-3">${rows || '<p class="text-sm text-rose-700/80">Aucune carte.</p>'}</div>`)}
+                ${card('À revoir en priorité', `<ul class="space-y-2">${hardHtml}</ul>`)}`;
         }
 
         // --- SÉLECTION, DÉPLACEMENT ET GLISSER-DÉPOSER ---
@@ -822,20 +917,25 @@
             const editor = document.getElementById('editorMode');
             const game = document.getElementById('gameMode');
             const results = document.getElementById('resultsMode');
+            const progress = document.getElementById('progressMode');
 
+            progress.classList.add('hidden');
             editor.classList.add('hidden');
             game.classList.add('hidden');
             results.classList.add('hidden');
+            if (mode !== 'game') saveSession(); // marque une partie quittée comme inactive
 
             if (mode === 'editor') {
                 editor.classList.remove('hidden');
                 renderDeckGrid();
-                saveSession(); // marque la partie quittée comme inactive
                 refreshResumeBanner();
             } else if (mode === 'game') {
                 game.classList.remove('hidden');
             } else if (mode === 'results') {
                 results.classList.remove('hidden');
+            } else if (mode === 'progress') {
+                progress.classList.remove('hidden');
+                renderProgress();
             }
         }
 
@@ -1169,6 +1269,7 @@
             if (currentCardIndex >= currentGameCards.length) return;
 
             const card = currentGameCards[currentCardIndex];
+            recordAnswer(card.id, known);
 
             if (!(card.id in cardFirstAttemptMap)) {
                 cardFirstAttemptMap[card.id] = known;
@@ -1229,6 +1330,8 @@
             clearSession();
             const endTime = new Date();
             const elapsedSeconds = Math.max(1, Math.round((endTime - startTime) / 1000));
+            stats.sessions = stats.sessions.concat({ t: Date.now(), total: totalUniqueCards, firstTry: firstTrySuccessCount, secs: elapsedSeconds }).slice(-200);
+            saveStats();
             const accuracy = Math.round((firstTrySuccessCount / totalUniqueCards) * 100);
 
             document.getElementById('resAccuracy').innerText = accuracy + '%';
