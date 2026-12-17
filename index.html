@@ -511,7 +511,9 @@
             recoverDeckIfNeeded();
             setTimeout(remindExportIfNeeded, 4000);
             // Reprise automatique de la partie en cours (comme Yen4Ever)
-            if (!resumeSavedSession()) refreshResumeBanner();
+            // Seule une partie qui était à l'écran reprend toute seule ; une partie quittée reste proposée dans la bannière
+            const saved = getSavedSession();
+            if (!(saved && saved.active && resumeSavedSession())) refreshResumeBanner();
 
             document.addEventListener('keydown', handleKeyPress);
             // Sauvegarde de la partie à la fermeture / masquage de l'onglet
@@ -828,6 +830,7 @@
             if (mode === 'editor') {
                 editor.classList.remove('hidden');
                 renderDeckGrid();
+                saveSession(); // marque la partie quittée comme inactive
                 refreshResumeBanner();
             } else if (mode === 'game') {
                 game.classList.remove('hidden');
@@ -1048,7 +1051,8 @@
                     reviews: totalReviewsCount,
                     firstTry: firstTrySuccessCount,
                     attempts: cardFirstAttemptMap,
-                    elapsedMs: Date.now() - startTime.getTime()
+                    elapsedMs: Date.now() - startTime.getTime(),
+                    active: !document.getElementById('gameMode').classList.contains('hidden') // partie à l'écran ?
                 }));
             } catch (e) { /* stockage indisponible */ }
         }
