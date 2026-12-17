@@ -199,6 +199,9 @@
                             <option value="20">20 cartes aléatoires</option>
                         </select>
 
+                        <button id="btnMulti" onclick="openMultiModal()" class="hidden bg-white/80 hover:bg-pink-100 text-rose-900 text-xs font-bold px-3 py-2 rounded-xl border border-pink-200 transition items-center gap-1.5">
+                            <i class="fa-solid fa-shuffle text-rose-500"></i> Mélanger des paquets
+                        </button>
                         <button id="btnStartBig" onclick="startGame()" class="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-bold text-base px-6 py-2.5 rounded-xl transition duration-200 shadow-md shadow-emerald-500/20 flex items-center gap-2 ml-auto">
                             <i class="fa-solid fa-play"></i> Jouer
                         </button>
@@ -438,6 +441,21 @@
     </main>
 
     <!-- Modal d'Édition -->
+    <div id="multiModal" class="fixed inset-0 bg-rose-950/30 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-pink-50 border border-pink-200 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl shadow-pink-300/50">
+            <div class="flex justify-between items-center">
+                <h3 class="text-lg font-bold text-rose-950 flex items-center gap-2"><i class="fa-solid fa-shuffle text-rose-500"></i> Mélanger des paquets</h3>
+                <button onclick="closeMultiModal()" class="text-rose-400 hover:text-rose-700 transition"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <p class="text-sm text-rose-700/80">Coche les paquets à réviser ensemble.</p>
+            <div id="multiList" class="space-y-2 max-h-64 overflow-y-auto"></div>
+            <div class="flex gap-3 pt-2">
+                <button type="button" onclick="closeMultiModal()" class="flex-1 bg-pink-200/60 hover:bg-pink-200 text-rose-900 font-semibold py-2.5 rounded-xl text-sm transition">Annuler</button>
+                <button type="button" onclick="startMulti()" class="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-bold py-2.5 rounded-xl text-sm transition shadow-md shadow-emerald-500/20">Jouer (<span id="multiCount">0</span> cartes)</button>
+            </div>
+        </div>
+    </div>
+
     <div id="editModal" class="fixed inset-0 bg-rose-950/30 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
         <div class="bg-pink-50 border border-pink-200 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl shadow-pink-300/50">
             <div class="flex justify-between items-center">
@@ -661,8 +679,8 @@
             }).join('');
 
             // Cartes les plus difficiles
-            const hard = deck.filter(c => stats.cards[c.id] && stats.cards[c.id].ko > 0)
-                .sort((a, b) => stats.cards[b.id].ko - stats.cards[a.id].ko).slice(0, 5);
+            const allHard = hardCards();
+            const hard = allHard.slice(0, 5);
             const hardHtml = hard.length ? hard.map(c => `<li class="flex justify-between gap-3 text-sm"><span class="text-rose-950 font-semibold break-words">${escapeHtml(c.front)}</span><span class="text-rose-600 font-bold whitespace-nowrap">${stats.cards[c.id].ko}× à revoir</span></li>`).join('')
                 : '<li class="text-sm text-rose-700/80">Aucune carte difficile pour l\'instant. Bravo !</li>';
 
@@ -673,8 +691,45 @@
                 </div>
                 ${card('Cartes révisées, 14 derniers jours', `<div class="flex items-end gap-1 h-24">${bars.map(b => `<div class="flex-1 bg-rose-400/80 rounded-t" style="height:${Math.max(b.n ? 6 : 2, b.n / max * 100)}%; opacity:${b.n ? 1 : .25}" title="${b.day.toLocaleDateString('fr-FR')} : ${b.n} carte(s)"></div>`).join('')}</div>`)}
                 ${card('Réussite par paquet', `<div class="space-y-3">${rows || '<p class="text-sm text-rose-700/80">Aucune carte.</p>'}</div>`)}
-                ${card('À revoir en priorité', `<ul class="space-y-2">${hardHtml}</ul>`)}`;
+                ${card('À revoir en priorité', `<ul class="space-y-2">${hardHtml}</ul>` + (allHard.length ? `<button onclick="startGame(hardCards(), false)" class="w-full bg-gradient-to-r from-rose-400 to-pink-500 text-white font-bold text-sm py-2.5 rounded-xl shadow-md shadow-pink-300/40 flex items-center justify-center gap-2"><i class="fa-solid fa-play text-xs"></i> Réviser ${allHard.length > 1 ? 'mes ' + allHard.length + ' cartes difficiles' : 'ma carte difficile'}</button>` : ''))}`;
         }
+
+        // --- PARTIE AVEC PLUSIEURS PAQUETS ---
+        const multiGroups = () => [''].concat(themes).map(t => ({ t, n: deck.filter(c => (c.theme || '') === t).length })).filter(g => g.n > 0);
+
+        function openMultiModal() {
+            document.getElementById('multiList').innerHTML = multiGroups().map(g => `
+                <label class="flex items-center gap-3 bg-white border border-pink-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-rose-900 cursor-pointer">
+                    <input type="checkbox" class="accent-rose-500" data-theme="${escapeHtml(g.t)}" onchange="updateMultiCount()">
+                    <span>${g.t ? escapeHtml(g.t) : 'Cartes non classées'}</span><span class="ml-auto text-rose-500 font-medium">${g.n}</span>
+                </label>`).join('');
+            updateMultiCount();
+            document.getElementById('multiModal').classList.remove('hidden');
+        }
+
+        function closeMultiModal() {
+            document.getElementById('multiModal').classList.add('hidden');
+        }
+
+        function multiPool() {
+            const chosen = [...document.querySelectorAll('#multiList input:checked')].map(i => i.dataset.theme);
+            return deck.filter(c => chosen.includes(c.theme || ''));
+        }
+
+        function updateMultiCount() {
+            document.getElementById('multiCount').innerText = multiPool().length;
+        }
+
+        function startMulti() {
+            const pool = multiPool();
+            if (pool.length === 0) { showToast('Coche au moins un paquet.', 'error'); return; }
+            closeMultiModal();
+            startGame(pool);
+        }
+
+        // --- CARTES DIFFICILES : plus ratées que réussies (une carte en sort à force de la réussir) ---
+        const isHard = c => stats.cards[c.id] && stats.cards[c.id].ko > 0 && stats.cards[c.id].ko >= stats.cards[c.id].ok;
+        const hardCards = () => deck.filter(isHard).sort((a, b) => stats.cards[b.id].ko - stats.cards[a.id].ko);
 
         // --- SÉLECTION, DÉPLACEMENT ET GLISSER-DÉPOSER ---
         const selected = new Set();
@@ -900,6 +955,8 @@
             
             const btnHeader = document.getElementById('btnHeaderStart');
             const optionsContainer = document.getElementById('gameOptionsContainer');
+            document.getElementById('btnMulti').classList.toggle('hidden', multiGroups().length < 2);
+            document.getElementById('btnMulti').classList.toggle('flex', multiGroups().length >= 2);
             const emptyState = document.getElementById('emptyDeckState');
 
             if (count > 0) {
@@ -1202,19 +1259,20 @@
         }
 
         // --- DÉMARRAGE ET LOGIQUE DU JEU DE CARTES ---
-        function startGame() {
-            if (visibleCards().length === 0) {
+        // pool : cartes à jouer (par défaut le paquet affiché) ; useLimit : applique « Cartes par partie »
+        function startGame(pool = visibleCards(), useLimit = true) {
+            if (pool.length === 0) {
                 showToast('Ajoutez au moins une carte pour lancer une partie.', 'error');
                 return;
             }
 
             // Copier et mélanger le paquet sélectionné
-            let shuffled = [...visibleCards()];
+            let shuffled = [...pool];
             shuffleArray(shuffled);
 
             // Vérifier la limite de cartes choisie par l'utilisateur
             const limitVal = document.getElementById('sessionCardLimit').value;
-            if (limitVal !== 'all') {
+            if (useLimit && limitVal !== 'all') {
                 const limitNum = parseInt(limitVal, 10);
                 if (!isNaN(limitNum) && limitNum > 0) {
                     shuffled = shuffled.slice(0, limitNum);
